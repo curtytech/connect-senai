@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connect Senai — Rede Social</title>
+
+  <!-- ====================================================================
+       SEÇÃO 1 — BIBLIOTECAS CDN
+       Tudo é carregado via CDN: nenhum arquivo externo é necessário.
+       (React em versão "production": bem mais leve que a de desenvolvimento)
+       ==================================================================== -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- ====================================================================
+       SEÇÃO 2 — CONFIGURAÇÃO VISUAL E ESTILOS
+       Identidade: Tech Futurista / Dark Neon (leve: sem blur nem sombras pesadas)
+         ink  = tons azul-marinho (fundos e cards)
+         neon = azul elétrico e ciano (destaques)
+       ==================================================================== -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
+          colors: {
+            ink: { 950: '#050d1a', 900: '#071323', 800: '#0b1329', 700: '#0d1a32', 600: '#13233f', 500: '#1d3354' },
+            neon: { blue: '#2f7bff', cyan: '#22d3ee' },
+          },
+          boxShadow: {
+            glow: '0 0 18px -4px rgba(47,123,255,.55)',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    html { color-scheme: dark; }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      color: #e5e7eb;
+      background-color: #0b1329;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(47,123,255,.45); color: #fff; }
+    *:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
+    *::-webkit-scrollbar { width: 8px; height: 8px; }
+    *::-webkit-scrollbar-thumb { background: #1d3354; border-radius: 8px; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { scrollbar-width: none; }
+
+    /* Card opaco (mais leve de renderizar que transparência/blur) */
+    .card { background: #0d1a32; border: 1px solid rgba(125,211,252,.12); border-radius: 1rem; }
+
+    /* Card de publicação: linha luminosa no topo e colchete no canto, na cor da categoria */
+    .post-card { position: relative; transition: border-color .2s; }
+    .post-card::before {
+      content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 2;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: .85;
+    }
+    .post-card::after {
+      content: ""; position: absolute; right: 10px; bottom: 10px; width: 12px; height: 12px;
+      border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent);
+      opacity: .4; pointer-events: none;
+    }
+    .post-card:hover { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+
+    /* Fundo: grade tecnológica (as partículas ficam no SVG do componente Background) */
+    .bg-grid {
+      opacity: .3;
+      background-image:
+        linear-gradient(rgba(125,211,252,.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(125,211,252,.08) 1px, transparent 1px);
+      background-size: 56px 56px;
+    }
+
+    /* Animações curtas (executam uma vez) */
+    @keyframes fadeInUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-fade-in { animation: fadeInUp .25s ease-out both; }
+    @keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+    .animate-pop { animation: pop .35s ease-out; }
+    @keyframes burst { from { transform: scale(.6); opacity: .9; } to { transform: scale(1.7); opacity: 0; } }
+    .like-burst { animation: burst .45s ease-out forwards; pointer-events: none; }
+    @keyframes popIn { from { opacity: 0; transform: translateY(6px) scale(.95); } to { opacity: 1; transform: none; } }
+    .animate-pop-in { animation: popIn .15s ease-out both; }
+  </style>
+</head>
+
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useRef, useEffect } = React;
+
+    /* ====================================================================
+       SEÇÃO 3 — CONFIGURAÇÃO E INTEGRAÇÃO COM API
+       (PONTO DE INTEGRAÇÃO COM O BACKEND)
+       --------------------------------------------------------------------
+       Enquanto USE_MOCK for true, NADA é enviado ao servidor: tudo funciona
+       com dados locais temporários (somem ao recarregar a página).
+
+       Para integrar: ajustar BASE_URL, combinar as rotas com a equipe do
+       backend e mudar USE_MOCK para false.
+
+       ROTAS PROVISÓRIAS — A COMBINAR COM O BACKEND (não são definitivas):
+         GET    {BASE_URL}/posts                 -> lista de publicações
+         POST   {BASE_URL}/posts                 -> cria publicação
+         DELETE {BASE_URL}/posts/:id             -> exclui publicação
+         POST   {BASE_URL}/posts/:id/reactions   -> reage ao post (body: { type })
+                                                    (se já houver reação, troca pela nova)
+         DELETE {BASE_URL}/posts/:id/reactions   -> remove a reação do usuário
+         GET    {BASE_URL}/posts/:id/comments    -> lista comentários
+         POST   {BASE_URL}/posts/:id/comments    -> adiciona comentário
+
+       PONTOS EM ABERTO PARA DEFINIR COM A EQUIPE:
+         - Autenticação (como identificar o usuário logado?).
+         - Upload de imagem: multipart/form-data (como enviado aqui) ou URL?
+         - Categorias: o frontend usa uma lista fixa (geral, projeto, duvida,
+           ideia, conquista) enviada no campo "category". Confirmar com o backend.
+         - Reações: lista fixa de tipos (like, zap, idea, trophy, curious) enviada
+           no campo "type". Confirmar com o backend (ou liberar novos tipos).
+         - Paginação do feed.
+         - Formato exato do JSON (abaixo, o que o frontend espera hoje):
+             Post:    { id, author:{id,name,headline,avatarUrl}, text, category,
+                        imageUrl, createdAt (ISO),
+                        reactions:{like,zap,idea,trophy,curious} (contagens),
+                        myReaction (tipo da reação do usuário ou null),
+                        commentsCount, comments:[ ... ] }
+             Comment: { id, author:{id,name,avatarUrl}, text, createdAt (ISO) }
+       ==================================================================== */
+    const API_CONFIG = {
+      BASE_URL: "http://localhost:3000/api", // PROVISÓRIO
+      USE_MOCK: true,                        // true = dados locais | false = usa a API
+      ROUTES: {                              // PROVISÓRIO
+        posts: "/posts",
+        post: (id) => `/posts/${id}`,
+        reactions: (id) => `/posts/${id}/reactions`,
+        comments: (id) => `/posts/${id}/comments`,
+      },
+    };
+
+    // Função base: monta a requisição, envia JSON (ou FormData) e trata erros.
+    async function apiRequest(path, { method = "GET", body } = {}) {
+      const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+      const headers = { Accept: "application/json" };
+      if (body && !isForm) headers["Content-Type"] = "application/json";
+      // TODO (backend): enviar token de autenticação aqui, ex.: headers.Authorization = `Bearer ${token}`
+
+      let response;
+      try {
+        response = await fetch(API_CONFIG.BASE_URL + path, {
+          method,
+          headers,
+          body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+        });
+      } catch (e) {
+        throw new Error("Não foi possível conectar ao servidor.");
+      }
+      const data = response.status === 204 ? null : await response.json().catch(() => null);
+      if (!response.ok) throw new Error((data && data.message) || `Erro ${response.status} na requisição.`);
+      return data;
+    }
+
+    const fetchPosts     = ()             => apiRequest(API_CONFIG.ROUTES.posts);
+    const deletePost     = (postId)       => apiRequest(API_CONFIG.ROUTES.post(postId), { method: "DELETE" });
+    const reactToPost    = (postId, type) => apiRequest(API_CONFIG.ROUTES.reactions(postId), { method: "POST", body: { type } });
+    const removeReaction = (postId)       => apiRequest(API_CONFIG.ROUTES.reactions(postId), { method: "DELETE" });
+    const fetchComments  = (postId)       => apiRequest(API_CONFIG.ROUTES.comments(postId));
+    const addComment     = (postId, text) => apiRequest(API_CONFIG.ROUTES.comments(postId), { method: "POST", body: { text } });
+    const createPost     = ({ text, category, imageFile }) => {
+      if (imageFile) {
+        const form = new FormData();
+        form.append("text", text);
+        form.append("category", category);
+        form.append("image", imageFile);
+        return apiRequest(API_CONFIG.ROUTES.posts, { method: "POST", body: form });
+      }
+      return apiRequest(API_CONFIG.ROUTES.posts, { method: "POST", body: { text, category } });
+    };
+
+    /* ====================================================================
+       SEÇÃO 4 — DADOS FICTÍCIOS (usados apenas quando USE_MOCK = true)
+       ==================================================================== */
+    const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+
+    // Categorias: cada uma tem cor própria (etiquetas, filtros e linha luminosa do card)
+    const CATEGORIES = {
+      geral:     { label: "Geral",     icon: "message",   hex: "#2f7bff", badge: "bg-blue-500/10 text-blue-300 border-blue-400/30" },
+      projeto:   { label: "Projeto",   icon: "folder",    hex: "#22d3ee", badge: "bg-cyan-400/10 text-cyan-300 border-cyan-400/30" },
+      duvida:    { label: "Dúvida",    icon: "help",      hex: "#fbbf24", badge: "bg-amber-400/10 text-amber-300 border-amber-400/30" },
+      ideia:     { label: "Ideia",     icon: "lightbulb", hex: "#a78bfa", badge: "bg-violet-400/10 text-violet-300 border-violet-400/30" },
+      conquista: { label: "Conquista", icon: "trophy",    hex: "#34d399", badge: "bg-emerald-400/10 text-emerald-300 border-emerald-400/30" },
+    };
+    const CATEGORY_LIST = Object.entries(CATEGORIES);
+
+    // Reações: uma por publicação. Aparecem ao passar o mouse (ou pressionar e segurar) em "Curtir".
+    const REACTIONS = {
+      like:    { label: "Curtir",   icon: "heart",     hex: "#fb7185", on: "border-rose-400/40 bg-rose-500/10 text-rose-300" },
+      zap:     { label: "Incrível", icon: "zap",       hex: "#22d3ee", on: "border-cyan-400/40 bg-cyan-400/10 text-cyan-300" },
+      idea:    { label: "Aprendi",  icon: "lightbulb", hex: "#a78bfa", on: "border-violet-400/40 bg-violet-400/10 text-violet-300" },
+      trophy:  { label: "Parabéns", icon: "trophy",    hex: "#34d399", on: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300" },
+      curious: { label: "Curioso",  icon: "help",      hex: "#fbbf24", on: "border-amber-400/40 bg-amber-400/10 text-amber-300" },
+    };
+    const REACTION_LIST = Object.entries(REACTIONS);
+    const EMPTY_REACTIONS = { like: 0, zap: 0, idea: 0, trophy: 0, curious: 0 };
+    const rx = (like, zap, idea, trophy, curious) => ({ like, zap, idea, trophy, curious });
+    const totalReactions = (r) => Object.values(r).reduce((a, b) => a + b, 0);
+
+    const CURRENT_USER = {
+      id: "u1",
+      name: "Marina Costa",
+      headline: "Estudante de Sistemas de Informação · Front-end",
+      avatarUrl: "https://i.pravatar.cc/150?img=47",
+    };
+
+    const MOCK_USERS = [
+      { id: "u2", name: "Rafael Mendes",  headline: "Desenvolvedor Front-end",  avatarUrl: "https://i.pravatar.cc/150?img=12" },
+      { id: "u3", name: "Camila Souza",   headline: "UX/UI Designer",           avatarUrl: "https://i.pravatar.cc/150?img=32" },
+      { id: "u4", name: "Lucas Andrade",  headline: "Engenheiro de Dados",      avatarUrl: "https://i.pravatar.cc/150?img=15" },
+      { id: "u5", name: "Beatriz Lima",   headline: "Product Manager",          avatarUrl: "https://i.pravatar.cc/150?img=45" },
+      { id: "u6", name: "Thiago Ramos",   headline: "Mentor de carreira em TI", avatarUrl: "https://i.pravatar.cc/150?img=53" },
+      { id: "u7", name: "Julia Ferreira", headline: "Desenvolvedora Back-end", avatarUrl: "https://i.pravatar.cc/150?img=25" },
+      { id: "u8", name: "Pedro Almeida",  headline: "Analista de Sistemas",    avatarUrl: "https://i.pravatar.cc/150?img=11" },
+      { id: "u9", name: "Ana Ribeiro",    headline: "Estudante de QA",         avatarUrl: "https://i.pravatar.cc/150?img=44" },
+      { id: "u10", name: "Gabriel Santos", headline: "DevOps e Cloud",         avatarUrl: "https://i.pravatar.cc/150?img=69" },
+      { id: "u11", name: "Larissa Nunes", headline: "Cientista de Dados",      avatarUrl: "https://i.pravatar.cc/150?img=49" },
+      { id: "u12", name: "Matheus Rocha", headline: "Mobile Developer",        avatarUrl: "https://i.pravatar.cc/150?img=68" },
+    ];
+    const [U2, U3, U4, U5, U6, U7, U8, U9, U10, U11, U12] = MOCK_USERS;
+
+    const MOCK_POSTS = [
+      {
+        id: "p1", author: U3, category: "projeto", createdAt: minutesAgo(12),
+        text: "Terminamos hoje o protótipo do novo fluxo de cadastro! Foram 3 semanas de testes com usuários reais e muito aprendizado sobre simplicidade. Feedbacks são bem-vindos! #uxdesign",
+        imageUrl: "https://picsum.photos/seed/connect-design/1000/560",
+        reactions: rx(14, 6, 3, 1, 0), myReaction: null, commentsCount: 2,
+        comments: [
+          { id: "c1", author: U2, text: "Ficou excelente! A hierarquia visual está muito clara.", createdAt: minutesAgo(8) },
+          { id: "c2", author: U5, text: "Adorei a paleta. Vamos alinhar os próximos passos amanhã?", createdAt: minutesAgo(5) },
+        ],
+      },
+      {
+        id: "p2", author: U2, category: "ideia", createdAt: minutesAgo(40),
+        text: "E se criássemos um mural de projetos integradores da turma, com demos e repositórios?",
+        imageUrl: null,
+        reactions: rx(12, 8, 9, 0, 2), myReaction: null, commentsCount: 1,
+        comments: [
+          { id: "c5", author: U3, text: "Topo ajudar com o design do mural!", createdAt: minutesAgo(30) },
+        ],
+      },
+      {
+        id: "p3", author: U4, category: "duvida", createdAt: minutesAgo(95),
+        text: "Alguém já usou React via CDN com Babel em projeto de faculdade? Vale migrar para Vite quando o projeto crescer, ou dá para manter assim por mais tempo? #react",
+        imageUrl: null,
+        reactions: rx(3, 0, 6, 0, 3), myReaction: null, commentsCount: 2,
+        comments: [
+          { id: "c6", author: U2, text: "Para protótipo funciona bem. Migre para Vite quando precisar dividir em arquivos.", createdAt: minutesAgo(80) },
+          { id: "c7", author: U6, text: "Concordo. Só lembre que o Babel no navegador deixa o carregamento mais lento.", createdAt: minutesAgo(60) },
+        ],
+      },
+      {
+        id: "p4", author: CURRENT_USER, category: "conquista", createdAt: minutesAgo(60 * 4),
+        text: "Concluí hoje a primeira versão do frontend da nossa rede social acadêmica! Componentes, estados e muita vontade de aprender. Agora é alinhar a API com o pessoal do backend. #frontend #react",
+        imageUrl: null,
+        reactions: rx(9, 2, 0, 7, 0), myReaction: "like", commentsCount: 1,
+        comments: [
+          { id: "c3", author: U6, text: "Parabéns! O próximo passo é combinar o formato do JSON com o backend.", createdAt: minutesAgo(60 * 3) },
+        ],
+      },
+      {
+        id: "p5", author: U5, category: "conquista", createdAt: minutesAgo(60 * 26),
+        text: "Nosso time ficou em 2º lugar no hackathon da semana tech! Foram 24 horas de código, café e muita colaboração. #hackathon",
+        imageUrl: "https://picsum.photos/seed/connect-hackathon/1000/560",
+        reactions: rx(20, 8, 0, 33, 2), myReaction: null, commentsCount: 0, comments: [],
+      },
+      {
+        id: "p6", author: U6, category: "geral", createdAt: minutesAgo(60 * 30),
+        text: "Dica de carreira para quem está começando: publique o que você aprende. Um repositório bem documentado vale mais do que dez certificados soltos. Escreva sobre seus erros também, é ali que a maior parte do aprendizado acontece. #carreiraemti",
+        imageUrl: null,
+        reactions: rx(15, 4, 25, 1, 2), myReaction: null, commentsCount: 0, comments: [],
+      },
+      {
+        id: "p7", author: CURRENT_USER, category: "geral", createdAt: minutesAgo(60 * 24 * 3),
+        text: "Bom dia, comunidade! Que a semana seja produtiva. 🚀",
+        imageUrl: null,
+        reactions: rx(7, 1, 0, 0, 1), myReaction: null, commentsCount: 0, comments: [],
+      },
+      {
+        id: "p8", author: U7, category: "projeto", createdAt: minutesAgo(18),
+        text: "Finalizamos a API do projeto integrador com autenticação e documentação. Próximo passo: conectar o frontend e fazer os testes de integração. #backend",
+        imageUrl: "https://picsum.photos/seed/connect-api/1000/560",
+        reactions: rx(18, 7, 4, 3, 1), myReaction: null, commentsCount: 2,
+        comments: [
+          { id: "c8", author: U10, text: "Mandem o Swagger para eu revisar os endpoints.", createdAt: minutesAgo(12) },
+          { id: "c9", author: U4, text: "Ótimo trabalho. Integração vai ficar mais simples assim.", createdAt: minutesAgo(9) },
+        ],
+      },
+      {
+        id: "p9", author: U8, category: "duvida", createdAt: minutesAgo(55),
+        text: "Qual ferramenta vocês usam para organizar requisitos e acompanhar tarefas em projetos acadêmicos?",
+        imageUrl: null,
+        reactions: rx(5, 1, 8, 0, 6), myReaction: null, commentsCount: 1,
+        comments: [
+          { id: "c10", author: U5, text: "Nós usamos GitHub Projects junto com critérios de aceite simples.", createdAt: minutesAgo(38) },
+        ],
+      },
+      {
+        id: "p10", author: U9, category: "ideia", createdAt: minutesAgo(145),
+        text: "Ideia: uma sessão semanal da turma para trocar casos reais de bugs e como eles foram encontrados.",
+        imageUrl: null,
+        reactions: rx(16, 5, 12, 2, 4), myReaction: null, commentsCount: 0, comments: [],
+      },
+      {
+        id: "p11", author: U10, category: "conquista", createdAt: minutesAgo(60 * 8),
+        text: "Publiquei meu primeiro pipeline de CI com testes automáticos e deploy do projeto no laboratório.",
+        imageUrl: "https://picsum.photos/seed/connect-cloud/1000/560",
+        reactions: rx(21, 11, 6, 9, 2), myReaction: null, commentsCount: 3,
+        comments: [],
+      },
+      {
+        id: "p12", author: U11, category: "geral", createdAt: minutesAgo(60 * 18),
+        text: "Dica rápida: antes de treinar um modelo, entenda bem os dados. Limpeza e análise exploratória evitam muitas horas de retrabalho.",
+        imageUrl: null,
+        reactions: rx(19, 3, 14, 1, 5), myReaction: null, commentsCount: 0, comments: [],
+      },
+      {
+        id: "p13", author: U12, category: "projeto", createdAt: minutesAgo(60 * 36),
+        text: "Comecei o protótipo de um aplicativo para registrar presença em eventos da turma. Feedback sobre a navegação será muito bem-vindo!",
+        imageUrl: "https://picsum.photos/seed/connect-mobile/1000/560",
+        reactions: rx(10, 4, 7, 2, 3), myReaction: null, commentsCount: 1,
+        comments: [
+          { id: "c11", author: U3, text: "Uma tela de check-in rápida faria bastante diferença.", createdAt: minutesAgo(60 * 28) },
+        ],
+      },
+    ];
+
+    const TOPICS = [
+      { tag: "#react", posts: 128 },
+      { tag: "#frontend", posts: 96 },
+      { tag: "#uxdesign", posts: 74 },
+      { tag: "#hackathon", posts: 52 },
+      { tag: "#carreiraemti", posts: 41 },
+    ];
+
+    /* ====================================================================
+       SEÇÃO 5 — COMPONENTES REACT
+       ==================================================================== */
+
+    // --- Utilitários -------------------------------------------------------
+    function formatRelative(iso) {
+      const diff = Math.max(0, Date.now() - new Date(iso).getTime());
+      const min = Math.floor(diff / 60000);
+      if (min < 1) return "agora";
+      if (min < 60) return `há ${min} min`;
+      const h = Math.floor(min / 60);
+      if (h < 24) return `há ${h} h`;
+      const d = Math.floor(h / 24);
+      if (d < 7) return `há ${d} d`;
+      return new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
+    }
+    const formatFull = (iso) => new Date(iso).toLocaleString("pt-BR");
+    const formatShort = (iso) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    // @usuario gerado a partir do nome (o backend pode enviar um "handle" próprio no futuro)
+    const handleOf = (user) => user.handle || "@" + user.name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, "");
+
+    // --- Ícones minimalistas (SVG inline, estilo traço) ------------------
+    const ICON_PATHS = {
+      home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M9 22V12h6v10" /></>,
+      users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
+      message: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
+      bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
+      search: <><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>,
+      heart: <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />,
+      comment: <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />,
+      image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" /></>,
+      trash: <><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></>,
+      x: <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>,
+      send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
+      bookmark: <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />,
+      calendar: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" /></>,
+      user: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>,
+      plus: <><path d="M5 12h14" /><path d="M12 5v14" /></>,
+      check: <path d="M20 6 9 17l-5-5" />,
+      alert: <><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></>,
+      network: <><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="m8.2 10.8 7.6-3.6" /><path d="m8.2 13.2 7.6 3.6" /></>,
+      folder: <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />,
+      help: <><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>,
+      lightbulb: <><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /><path d="M9 18h6" /><path d="M10 22h4" /></>,
+      trophy: <><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" /><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" /><path d="M4 22h16" /><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" /><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" /><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" /></>,
+      hash: <><path d="M4 9h16" /><path d="M4 15h16" /><path d="M10 3 8 21" /><path d="M16 3l-2 18" /></>,
+      trending: <><path d="M22 7 13.5 15.5 8.5 10.5 2 17" /><path d="M16 7h6v6" /></>,
+      zap: <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />,
+      pen: <><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" /></>,
+      more: <><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></>,
+    };
+
+    function Icon({ name, size = 20, fill = "none", className = "", style }) {
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke="currentColor"
+             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+             className={className} style={style} aria-hidden="true">
+          {ICON_PATHS[name]}
+        </svg>
+      );
+    }
+
+    // --- Fundo (leve): gradiente + grade + partículas em SVG (animação nativa SMIL) ---
+    // Cada partícula é um grupo (brilho + núcleo) que percorre um caminho. Sem filtros de blur.
+    const PARTICLES = [
+      { r: 2.5, fill: "#67e8f9", dur: 18, path: "M -20 160 C 240 30 430 330 720 180 S 1170 80 1460 250" },
+      { r: 2,   fill: "#bae6fd", dur: 23, path: "M 140 -20 C 320 220 40 520 340 930" },
+      { r: 2.5, fill: "#22d3ee", dur: 21, path: "M 1480 100 C 1190 300 1020 560 720 930" },
+      { r: 2,   fill: "#fde68a", dur: 26, path: "M -30 600 C 250 430 500 720 780 570 S 1190 450 1470 700" },
+      { r: 2.5, fill: "#e0f2fe", dur: 20, path: "M 1470 820 C 1130 650 920 850 640 640 S 250 780 -30 520" },
+      { r: 2,   fill: "#67e8f9", dur: 25, path: "M 470 -30 C 700 200 400 460 700 650 S 1030 760 960 930" },
+      { r: 1.5, fill: "#a5f3fc", dur: 16, path: "M -20 320 C 300 200 520 430 800 300 S 1180 250 1460 380" },
+      { r: 2,   fill: "#fde68a", dur: 24, path: "M 900 -20 C 720 220 1060 340 900 560 S 720 760 840 930" },
+      { r: 2,   fill: "#22d3ee", dur: 27, path: "M 1100 930 C 950 720 1260 580 1090 360 S 880 120 1040 -20" },
+      { r: 1.5, fill: "#bae6fd", dur: 17, path: "M -20 760 C 260 840 470 620 720 760 S 1180 900 1460 740" },
+    ];
+
+    function Background() {
+      return (
+        <div aria-hidden="true"
+             className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-gradient-to-br from-[#071323] via-[#0b1d33] to-[#101a35]">
+          <div className="absolute inset-0 bg-grid" />
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-[#071323]/60" />
+          <svg className="absolute inset-0 h-full w-full motion-reduce:hidden" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+            {PARTICLES.map((p, i) => (
+              <g key={i} opacity="0">
+                <circle r={p.r * 3.5} fill={p.fill} fillOpacity="0.14" />
+                <circle r={p.r} fill={p.fill} />
+                <animateMotion dur={`${p.dur}s`} repeatCount="indefinite" path={p.path} />
+                <animate attributeName="opacity" values="0;0.9;0.6;0" keyTimes="0;0.2;0.8;1" dur={`${p.dur}s`} repeatCount="indefinite" />
+              </g>
+            ))}
+          </svg>
+        </div>
+      );
+    }
+
+    // --- Avatar (foto com fallback para iniciais) ------------------------
+    const AVATAR_COLORS = [
+      "from-blue-500 to-cyan-400", "from-indigo-500 to-blue-400",
+      "from-cyan-500 to-teal-400", "from-violet-500 to-blue-400",
+    ];
+    function Avatar({ user, size = 40, className = "" }) {
+      const [failed, setFailed] = useState(false);
+      const initials = user.name.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+      const color = AVATAR_COLORS[user.name.length % AVATAR_COLORS.length];
+      const style = { width: size, height: size };
+      if (user.avatarUrl && !failed) {
+        return <img src={user.avatarUrl} alt={user.name} style={style} onError={() => setFailed(true)}
+                    className={`rounded-full object-cover shrink-0 bg-ink-600 ${className}`} />;
+      }
+      return (
+        <div style={{ ...style, fontSize: size * 0.38 }}
+             className={`bg-gradient-to-br ${color} text-ink-950 rounded-full flex items-center justify-center font-bold shrink-0 ${className}`}>
+          {initials}
+        </div>
+      );
+    }
+
+    // --- Etiqueta de categoria -------------------------------------------
+    function CategoryBadge({ category, className = "" }) {
+      const cat = CATEGORIES[category] || CATEGORIES.geral;
+      return (
+        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold uppercase tracking-wide shrink-0 ${cat.badge} ${className}`}>
+          <Icon name={cat.icon} size={12} />
+          {cat.label}
+        </span>
+      );
+    }
+
+    // --- Pesquisa --------------------------------------------------------
+    function SearchBox({ value, onChange, className = "" }) {
+      return (
+        <div className={`relative ${className}`}>
+          <Icon name="search" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <input type="search" value={value} onChange={(e) => onChange(e.target.value)}
+            placeholder="Pesquisar posts, pessoas ou #assuntos" aria-label="Pesquisar"
+            className="w-full h-10 pl-10 pr-3 rounded-full bg-ink-950 border border-sky-300/10 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-neon-blue transition" />
+        </div>
+      );
+    }
+
+    // --- Sidebar esquerda (estilo Twitter) --------------------------------
+    // Telas médias: só ícones. Telas grandes (xl): ícones + rótulos.
+    const NAV_ITEMS = [
+      { label: "Mural", icon: "home", active: true, mobile: true },
+      { label: "Explorar", icon: "hash", mobile: true },
+      { label: "Notificações", icon: "bell", badge: true, mobile: true },
+      { label: "Mensagens", icon: "message", mobile: true },
+      { label: "Projetos", icon: "folder" },
+      { label: "Salvos", icon: "bookmark" },
+      { label: "Perfil", icon: "user", mobile: true },
+    ];
+
+    function Logo({ withName }) {
+      return (
+        <a href="#" onClick={(e) => e.preventDefault()} aria-label="Connect Senai" className="flex items-center gap-2.5 w-12 h-12 xl:w-auto xl:px-3 justify-center xl:justify-start rounded-full hover:bg-white/5">
+          <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-neon-blue to-neon-cyan text-ink-950 flex items-center justify-center shadow-glow shrink-0">
+            <Icon name="network" size={20} />
+          </span>
+          {withName && <span className="hidden xl:inline text-lg font-bold tracking-tight text-white">Connect <span className="text-neon-cyan">Senai</span></span>}
+        </a>
+      );
+    }
+
+    function Sidebar({ currentUser, onCompose }) {
+      return (
+        <aside className="hidden md:flex sticky top-0 h-screen flex-col items-center xl:items-stretch py-3 overflow-y-auto no-scrollbar">
+          <Logo withName />
+
+          <nav className="mt-2 flex flex-col gap-1 items-center xl:items-stretch" aria-label="Navegação principal">
+            {NAV_ITEMS.map((item) => (
+              <button key={item.label} type="button" title={item.label} aria-label={item.label}
+                className={`relative flex items-center gap-4 w-12 h-12 xl:w-auto xl:h-auto justify-center xl:justify-start rounded-full xl:px-4 xl:py-3 transition hover:bg-white/5 ${item.active ? "text-white font-bold" : "text-slate-300 font-medium"}`}>
+                <span className={`relative ${item.active ? "text-neon-cyan" : ""}`}>
+                  <Icon name={item.icon} size={24} />
+                  {item.badge && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-neon-cyan ring-2 ring-[#0b1329]" />}
+                </span>
+                <span className="hidden xl:inline text-[17px]">{item.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <button type="button" onClick={onCompose} aria-label="Postar" title="Postar"
+            className="mt-4 flex items-center justify-center w-12 h-12 xl:w-full rounded-full bg-gradient-to-r from-neon-blue to-neon-cyan text-ink-950 font-bold shadow-glow hover:brightness-110 transition">
+            <Icon name="pen" size={22} className="xl:hidden" />
+            <span className="hidden xl:inline text-[17px]">Postar</span>
+          </button>
+
+          <button type="button" className="mt-auto flex items-center gap-3 rounded-full p-1.5 xl:p-3 hover:bg-white/5 transition text-left xl:w-full" aria-label="Minha conta">
+            <Avatar user={currentUser} size={40} className="ring-2 ring-neon-blue/50" />
+            <span className="hidden xl:block min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-white truncate">{currentUser.name}</span>
+              <span className="block text-xs text-slate-400 truncate">{handleOf(currentUser)}</span>
+            </span>
+            <Icon name="more" size={18} className="hidden xl:block text-slate-400" />
+          </button>
+        </aside>
+      );
+    }
+
+    // --- Navegação mobile: barra inferior + botão flutuante de postar -----
+    function MobileNav({ onCompose }) {
+      return (
+        <>
+          <button type="button" onClick={onCompose} aria-label="Postar"
+            className="md:hidden fixed z-30 right-4 bottom-20 w-14 h-14 rounded-full flex items-center justify-center bg-gradient-to-br from-neon-blue to-neon-cyan text-ink-950 shadow-glow active:scale-95 transition">
+            <Icon name="pen" size={24} />
+          </button>
+          <nav aria-label="Navegação principal"
+               className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0a1428] border-t border-sky-300/10 flex justify-around pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            {NAV_ITEMS.filter((i) => i.mobile).map((item) => (
+              <button key={item.label} type="button" aria-label={item.label}
+                className={`relative flex flex-col items-center gap-0.5 px-2 text-[11px] font-medium ${item.active ? "text-neon-cyan" : "text-slate-400"}`}>
+                <Icon name={item.icon} size={22} />
+                {item.badge && <span className="absolute top-0 right-2 w-2 h-2 rounded-full bg-neon-cyan" />}
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </>
+      );
+    }
+
+    // --- Sidebar direita -------------------------------------------------
+    function SectionTitle({ icon, children }) {
+      return (
+        <h3 className="flex items-center gap-2 mb-4 text-[11px] font-semibold uppercase tracking-widest text-slate-400">
+          <Icon name={icon} size={14} className="text-neon-cyan" />
+          {children}
+        </h3>
+      );
+    }
+
+    function SuggestionItem({ user, following, onToggle }) {
+      return (
+        <li className="flex items-center gap-3">
+          <Avatar user={user} size={40} className="ring-1 ring-ink-500" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-slate-100 truncate">{user.name}</p>
+            <p className="text-xs text-slate-500 truncate">{handleOf(user)}</p>
+          </div>
+          <button type="button" onClick={() => onToggle(user.id)}
+            className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition ${following ? "bg-transparent text-neon-cyan border border-neon-cyan/40" : "bg-white text-ink-950 hover:bg-slate-200"}`}>
+            {following ? "Seguindo" : "Seguir"}
+          </button>
+        </li>
+      );
+    }
+
+    function RightSidebar({ posts, stats, categoryFilter, onCategory, search, onSearch, followingIds, onToggleFollow }) {
+      const counts = CATEGORY_LIST.map(([key, c]) => ({ key, ...c, count: posts.filter((p) => p.category === key).length }))
+        .sort((a, b) => b.count - a.count);
+      const max = Math.max(1, ...counts.map((c) => c.count));
+      const summary = [
+        { label: "Posts", value: stats.posts },
+        { label: "Reações", value: stats.reactions },
+        { label: "Comentários", value: stats.comments },
+      ];
+
+      return (
+        <aside className="hidden xl:block sticky top-0 self-start max-h-screen overflow-y-auto no-scrollbar py-3 space-y-4">
+          <SearchBox value={search} onChange={onSearch} />
+
+          <section className="card p-4">
+            <SectionTitle icon="user">Seu resumo</SectionTitle>
+            <div className="grid grid-cols-3 text-center divide-x divide-sky-300/10">
+              {summary.map((s) => (
+                <div key={s.label}>
+                  <p className="text-lg font-bold text-neon-cyan tabular-nums">{s.value}</p>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500">{s.label}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="card p-4">
+            <SectionTitle icon="users">Quem seguir</SectionTitle>
+            <ul className="space-y-4">
+              {MOCK_USERS.slice(0, 5).map((u) => (
+                <SuggestionItem key={u.id} user={u} following={followingIds.has(u.id)}
+                  onToggle={onToggleFollow} />
+              ))}
+            </ul>
+          </section>
+
+          <section className="card p-4">
+            <SectionTitle icon="trending">Assuntos em destaque</SectionTitle>
+            <ul className="space-y-1">
+              {TOPICS.map((t) => {
+                const active = search.trim().toLowerCase() === t.tag;
+                return (
+                  <li key={t.tag}>
+                    <button type="button" onClick={() => onSearch(active ? "" : t.tag)}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition ${active ? "bg-neon-blue/15 text-neon-cyan" : "text-slate-300 hover:bg-white/5"}`}>
+                      <span className="font-medium">{t.tag}</span>
+                      <span className="text-xs text-slate-500">{t.posts} posts</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="card p-4">
+            <SectionTitle icon="hash">Categorias populares</SectionTitle>
+            <ul className="space-y-1">
+              {counts.map((c) => {
+                const active = categoryFilter === c.key;
+                return (
+                  <li key={c.key}>
+                    <button type="button" onClick={() => onCategory(active ? "all" : c.key)}
+                      className={`w-full px-3 py-2 rounded-lg transition text-left ${active ? "bg-white/10" : "hover:bg-white/5"}`}>
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="inline-flex items-center gap-2 font-medium text-slate-200">
+                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.hex }} />
+                          {c.label}
+                        </span>
+                        <span className="text-xs text-slate-500 tabular-nums">{c.count}</span>
+                      </div>
+                      <div className="mt-1.5 h-1 rounded-full bg-ink-500/60 overflow-hidden">
+                        <div className="h-full rounded-full" style={{ width: `${(c.count / max) * 100}%`, backgroundColor: c.hex }} />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="card p-4">
+            <SectionTitle icon="network">Comunidade</SectionTitle>
+            <div className="grid grid-cols-2 gap-3 text-center">
+              <div className="rounded-xl bg-ink-950 border border-sky-300/10 py-3">
+                <p className="text-lg font-bold text-slate-100">1.248</p>
+                <p className="text-[10px] uppercase tracking-wide text-slate-500">Membros</p>
+              </div>
+              <div className="rounded-xl bg-ink-950 border border-sky-300/10 py-3">
+                <p className="inline-flex items-center gap-1.5 text-lg font-bold text-slate-100">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />87
+                </p>
+                <p className="text-[10px] uppercase tracking-wide text-slate-500">Online agora</p>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-slate-600">Números ilustrativos.</p>
+          </section>
+
+          <footer className="px-2 pb-4 text-xs text-slate-600 leading-relaxed">
+            <p>Sobre · Ajuda · Privacidade · Termos</p>
+            <p className="mt-1">Connect Senai © 2026 — projeto acadêmico (nome provisório)</p>
+          </footer>
+        </aside>
+      );
+    }
+
+    // --- Criar publicação (abre em um modal) --------------------------------
+    const MAX_IMAGE_MB = 5;
+
+    function Composer({ currentUser, onCreate, onDone }) {
+      const [text, setText] = useState("");
+      const [category, setCategory] = useState("geral");
+      const [imageFile, setImageFile] = useState(null);
+      const [preview, setPreview] = useState(null);
+      const [localError, setLocalError] = useState("");
+      const [submitting, setSubmitting] = useState(false);
+      const fileRef = useRef(null);
+      const previewRef = useRef(null);
+      const usedRef = useRef(false); // true quando a imagem passou a fazer parte de um post
+      previewRef.current = preview;
+
+      // Libera a pré-visualização se o modal for fechado sem publicar
+      useEffect(() => () => { if (previewRef.current && !usedRef.current) URL.revokeObjectURL(previewRef.current); }, []);
+
+      const canPublish = (text.trim() || imageFile) && !submitting;
+
+      const handleFile = (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        if (!file.type.startsWith("image/")) return setLocalError("Selecione um arquivo de imagem.");
+        if (file.size > MAX_IMAGE_MB * 1024 * 1024) return setLocalError(`A imagem deve ter até ${MAX_IMAGE_MB} MB.`);
+        setLocalError("");
+        if (preview) URL.revokeObjectURL(preview);
+        setImageFile(file);
+        setPreview(URL.createObjectURL(file));
+      };
+
+      const removeImage = () => {
+        if (preview) URL.revokeObjectURL(preview);
+        setImageFile(null);
+        setPreview(null);
+      };
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!canPublish) return;
+        setSubmitting(true);
+        const ok = await onCreate({ text: text.trim(), category, imageFile, previewUrl: preview });
+        setSubmitting(false);
+        if (ok) { usedRef.current = true; onDone(); }
+      };
+
+      return (
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5">
+          <div className="flex gap-3">
+            <Avatar user={currentUser} size={44} className="ring-2 ring-neon-blue/40" />
+            <textarea
+              autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={5}
+              aria-label="Texto da publicação"
+              placeholder={`Compartilhe uma ideia, projeto ou dúvida, ${currentUser.name.split(" ")[0]}...`}
+              className="flex-1 resize-none bg-transparent text-[17px] text-slate-100 placeholder-slate-500 focus:outline-none py-2"
+            />
+          </div>
+
+          {preview && (
+            <div className="relative mt-3 sm:ml-14">
+              <img src={preview} alt="Pré-visualização" className="w-full max-h-72 object-cover rounded-xl border border-sky-300/10" />
+              <button type="button" onClick={removeImage} aria-label="Remover imagem"
+                className="absolute top-2 right-2 w-8 h-8 rounded-full bg-ink-950/90 border border-ink-500 text-slate-200 flex items-center justify-center hover:border-rose-400 hover:text-rose-300 transition">
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+          )}
+
+          {localError && <p className="mt-2 sm:ml-14 text-xs text-rose-400">{localError}</p>}
+
+          {/* Assunto / categoria */}
+          <div className="mt-3 sm:ml-14">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500">Assunto</p>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORY_LIST.map(([key, c]) => {
+                const selected = category === key;
+                return (
+                  <button key={key} type="button" onClick={() => setCategory(key)} aria-pressed={selected}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition ${selected ? c.badge : "border-ink-500/70 text-slate-500 hover:text-slate-200"}`}>
+                    <Icon name={c.icon} size={13} />
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-sky-300/10 flex items-center justify-between sm:pl-14">
+            <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
+            <button type="button" onClick={() => fileRef.current.click()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-ink-500/70 text-sm font-medium text-slate-300 hover:border-neon-cyan/60 hover:text-neon-cyan transition">
+              <Icon name="image" size={18} />
+              Imagem
+            </button>
+            <button type="submit" disabled={!canPublish}
+              className="px-6 py-2 rounded-full bg-gradient-to-r from-neon-blue to-neon-cyan text-ink-950 text-sm font-bold hover:brightness-110 disabled:from-ink-600 disabled:to-ink-600 disabled:text-slate-500 disabled:cursor-not-allowed transition">
+              {submitting ? "Publicando..." : "Publicar"}
+            </button>
+          </div>
+        </form>
+      );
+    }
+
+    function ComposeModal({ currentUser, onCreate, onClose }) {
+      // Esc fecha; bloqueia a rolagem da página enquanto o modal está aberto
+      useEffect(() => {
+        const onKey = (e) => { if (e.key === "Escape") onClose(); };
+        document.addEventListener("keydown", onKey);
+        const previous = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = previous; };
+      }, []);
+
+      return (
+        <div className="fixed inset-0 z-50 flex sm:items-start sm:justify-center sm:pt-[8vh]" role="dialog" aria-modal="true" aria-label="Nova publicação">
+          <div className="absolute inset-0 bg-black/70" onClick={onClose} />
+          <div className="relative animate-fade-in w-full h-full sm:h-auto sm:max-w-xl bg-ink-700 sm:rounded-2xl sm:border border-sky-300/15 overflow-y-auto">
+            <div className="flex items-center gap-3 px-3 pt-3">
+              <button type="button" onClick={onClose} aria-label="Fechar"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-300 hover:bg-white/10 transition">
+                <Icon name="x" size={20} />
+              </button>
+              <h2 className="font-bold text-white">Nova publicação</h2>
+            </div>
+            <Composer currentUser={currentUser} onCreate={onCreate} onDone={onClose} />
+          </div>
+        </div>
+      );
+    }
+
+    // --- Comentários -----------------------------------------------------
+    function Comment({ comment }) {
+      return (
+        <li className="flex gap-2.5">
+          <Avatar user={comment.author} size={32} className="ring-1 ring-ink-500" />
+          <div className="min-w-0">
+            <div className="bg-ink-600 rounded-2xl rounded-tl-md px-3.5 py-2">
+              <p className="text-sm font-semibold text-slate-100 leading-tight">{comment.author.name}</p>
+              <p className="text-sm text-slate-300 whitespace-pre-line break-words">{comment.text}</p>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1 ml-3" title={formatFull(comment.createdAt)}>{formatRelative(comment.createdAt)}</p>
+          </div>
+        </li>
+      );
+    }
+
+    function CommentForm({ currentUser, onSubmit }) {
+      const [text, setText] = useState("");
+      const submit = (e) => {
+        e.preventDefault();
+        if (!text.trim()) return;
+        onSubmit(text.trim());
+        setText("");
+      };
+      return (
+        <form onSubmit={submit} className="flex items-center gap-2.5">
+          <Avatar user={currentUser} size={32} className="ring-1 ring-ink-500" />
+          <input
+            value={text} onChange={(e) => setText(e.target.value)} placeholder="Escreva um comentário..."
+            className="flex-1 h-10 rounded-full bg-ink-950 border border-sky-300/10 px-4 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-neon-blue transition"
+          />
+          <button type="submit" disabled={!text.trim()} aria-label="Enviar comentário"
+            className="w-10 h-10 rounded-full flex items-center justify-center bg-neon-blue/15 text-neon-cyan hover:bg-neon-blue/25 disabled:bg-transparent disabled:text-slate-600 transition">
+            <Icon name="send" size={19} />
+          </button>
+        </form>
+      );
+    }
+
+    function Comments({ comments, loading, currentUser, onAdd }) {
+      return (
+        <div className="animate-fade-in px-4 sm:px-5 pb-5 pt-4 border-t border-sky-300/10 bg-ink-800 space-y-4">
+          {loading && <p className="text-xs text-slate-500">Carregando comentários...</p>}
+          {!loading && comments.length === 0 && (
+            <p className="text-sm text-slate-500 text-center py-1">Nenhum comentário ainda. Seja o primeiro!</p>
+          )}
+          {comments.length > 0 && (
+            <ul className="space-y-3 max-h-80 overflow-y-auto pr-1">{comments.map((c) => <Comment key={c.id} comment={c} />)}</ul>
+          )}
+          <CommentForm currentUser={currentUser} onSubmit={onAdd} />
+        </div>
+      );
+    }
+
+    // --- Reação única: um botão; as demais reações aparecem ao passar o mouse ---
+    //   Mouse: passe o mouse sobre o botão para abrir as reações (clique = curtir/remover).
+    //   Toque: toque = curtir/remover; pressione e segure para abrir as reações.
+    //   Teclado: focar o botão também abre as reações (Esc fecha).
+    function ReactionButton({ myReaction, onReact }) {
+      const [open, setOpen] = useState(false);
+      const [burst, setBurst] = useState(null);
+      const wrapRef = useRef(null);
+      const timer = useRef(0);
+      const longPressed = useRef(false);
+      const mine = myReaction ? REACTIONS[myReaction] : null;
+
+      const openIn = (ms) => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(true), ms); };
+      const closeIn = (ms) => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(false), ms); };
+      useEffect(() => () => clearTimeout(timer.current), []);
+
+      // Toque/clique fora fecha o seletor
+      useEffect(() => {
+        if (!open) return;
+        const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
+        document.addEventListener("pointerdown", onDown);
+        return () => document.removeEventListener("pointerdown", onDown);
+      }, [open]);
+
+      const choose = (type) => {
+        if (myReaction !== type) { setBurst(type); setTimeout(() => setBurst(null), 450); }
+        onReact(type);
+        setOpen(false);
+      };
+
+      const onPointerEnter = (e) => { if (e.pointerType === "mouse") openIn(350); };
+      const onPointerLeave = (e) => { if (e.pointerType === "mouse") closeIn(250); };
+      const onPointerDown = (e) => {
+        if (e.pointerType !== "touch") return;
+        longPressed.current = false;
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => { longPressed.current = true; setOpen(true); }, 450);
+      };
+      const cancelPress = (e) => { if (e.pointerType === "touch") clearTimeout(timer.current); };
+      const onClick = () => {
+        if (longPressed.current) { longPressed.current = false; return; } // soltou após pressionar e segurar
+        choose(myReaction || "like");
+      };
+
+      return (
+        <div ref={wrapRef} className="relative"
+             onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}
+             onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+             onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
+          {open && (
+            <div className="absolute left-0 bottom-full pb-2 z-20">
+              <div role="group" aria-label="Escolha uma reação"
+                   className="animate-pop-in flex items-center gap-1 p-1.5 rounded-full bg-ink-700 border border-sky-300/20 shadow-xl">
+                {REACTION_LIST.map(([k, r]) => (
+                  <button key={k} type="button" onClick={() => choose(k)} aria-label={r.label} aria-pressed={myReaction === k}
+                    className="group/r relative w-10 h-10 rounded-full flex items-center justify-center transition-transform hover:scale-125 hover:-translate-y-1"
+                    style={{ backgroundColor: `${r.hex}${myReaction === k ? "44" : "1f"}`, color: r.hex }}>
+                    <Icon name={r.icon} size={20} fill={k === "like" ? "currentColor" : "none"} />
+                    <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black text-[10px] font-semibold text-white whitespace-nowrap opacity-0 group-hover/r:opacity-100 transition-opacity">
+                      {r.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <button type="button" onClick={onClick} aria-pressed={Boolean(mine)} aria-haspopup="true"
+            onPointerDown={onPointerDown} onPointerUp={cancelPress} onPointerCancel={cancelPress} onPointerLeave={cancelPress}
+            onContextMenu={(e) => e.preventDefault()}
+            onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setOpen(true); }}
+            className={`relative inline-flex items-center gap-2 h-9 px-3.5 rounded-full border text-sm font-medium select-none transition ${mine ? mine.on : "border-ink-500/70 text-slate-400 hover:text-slate-100 hover:border-neon-blue/60"}`}>
+            {burst && <span className="like-burst absolute inset-0 rounded-full border" style={{ borderColor: REACTIONS[burst].hex }} />}
+            <span className={burst ? "animate-pop" : ""}>
+              <Icon name={mine ? mine.icon : "heart"} size={17} fill={myReaction === "like" ? "currentColor" : "none"} />
+            </span>
+            <span className="hidden sm:inline">{mine ? mine.label : "Curtir"}</span>
+            <span className="sm:hidden sr-only">{mine ? mine.label : "Curtir"}</span>
+          </button>
+        </div>
+      );
+    }
+
+    // Resumo: ícones das reações mais usadas + total
+    function ReactionSummary({ reactions }) {
+      const total = totalReactions(reactions);
+      if (!total) return null;
+      const used = REACTION_LIST.filter(([k]) => reactions[k] > 0).sort((a, b) => reactions[b[0]] - reactions[a[0]]);
+      const detail = used.map(([k, r]) => `${r.label}: ${reactions[k]}`).join(" · ");
+      return (
+        <div className="ml-auto inline-flex items-center gap-2 text-xs text-slate-400" title={detail}>
+          <span className="flex -space-x-1.5">
+            {used.slice(0, 3).map(([k, r]) => (
+              <span key={k} className="w-5 h-5 rounded-full flex items-center justify-center ring-2 ring-[#0d1a32]"
+                    style={{ backgroundColor: r.hex, color: "#0b1329" }}>
+                <Icon name={r.icon} size={11} fill={k === "like" ? "currentColor" : "none"} />
+              </span>
+            ))}
+          </span>
+          <span className="tabular-nums">{total}</span>
+          <span className="sr-only">{total === 1 ? "reação" : "reações"}</span>
+        </div>
+      );
+    }
+
+    // --- Publicação ------------------------------------------------------
+    // O layout muda conforme o conteúdo:
+    //   media     -> tem imagem: imagem em destaque com autor sobreposto
+    //   question  -> categoria "Dúvida": bloco de pergunta em destaque
+    //   statement -> texto curto: frase grande com marcador luminoso
+    //   text      -> texto longo: leitura confortável
+    function getLayout(post) {
+      if (post.imageUrl) return "media";
+      if (post.category === "duvida") return "question";
+      if (post.text.length <= 140) return "statement";
+      return "text";
+    }
+
+    function DeleteButton({ onClick, className = "" }) {
+      return (
+        <button type="button" onClick={onClick} aria-label="Excluir publicação" title="Excluir publicação"
+          className={`w-9 h-9 rounded-full flex items-center justify-center text-slate-400 hover:bg-rose-500/15 hover:text-rose-300 transition ${className}`}>
+          <Icon name="trash" size={18} />
+        </button>
+      );
+    }
+
+    // Linha "@usuario · há 12 min · 10/12 08:43"
+    function PostMeta({ post, className = "text-slate-500" }) {
+      return (
+        <p className={`text-xs truncate ${className}`} title={formatFull(post.createdAt)}>
+          {handleOf(post.author)} · {formatRelative(post.createdAt)} · {formatShort(post.createdAt)}
+        </p>
+      );
+    }
+
+    function PostHeader({ post, isOwner, onDelete }) {
+      return (
+        <header className="flex items-center gap-3 p-4 sm:p-5 pb-3">
+          <Avatar user={post.author} size={44} className="ring-2 ring-ink-500" />
+          <div className="min-w-0 flex-1">
+            <h3 className="font-semibold text-slate-100 leading-tight truncate">{post.author.name}</h3>
+            <PostMeta post={post} />
+          </div>
+          <CategoryBadge category={post.category} />
+          {isOwner && <DeleteButton onClick={onDelete} className="-mr-2" />}
+        </header>
+      );
+    }
+
+    function PostMediaHero({ post, isOwner, onDelete }) {
+      return (
+        <div className="relative aspect-[16/10] sm:aspect-[2/1] overflow-hidden bg-ink-600">
+          <img src={post.imageUrl} alt="Imagem da publicação" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-ink-700 via-ink-700/20 to-ink-900/30" />
+          <div className="absolute top-3 left-3 sm:top-4 sm:left-4"><CategoryBadge category={post.category} className="bg-ink-900/80" /></div>
+          {isOwner && <DeleteButton onClick={onDelete} className="absolute top-3 right-3 sm:top-4 sm:right-4 bg-ink-900/80" />}
+          <div className="absolute bottom-3 left-4 right-4 sm:bottom-4 sm:left-5 flex items-center gap-3">
+            <Avatar user={post.author} size={40} className="ring-2 ring-white/20" />
+            <div className="min-w-0">
+              <h3 className="font-semibold text-white leading-tight truncate">{post.author.name}</h3>
+              <PostMeta post={post} className="text-slate-300" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function PostBody({ post, layout, cat }) {
+      if (!post.text) return null;
+      if (layout === "media") {
+        return <p className="px-4 sm:px-5 pt-4 pb-4 text-[15px] leading-relaxed text-slate-300 whitespace-pre-line break-words">{post.text}</p>;
+      }
+      if (layout === "question") {
+        return (
+          <div className="mx-4 sm:mx-5 mb-4 rounded-xl border p-4"
+               style={{ borderColor: `${cat.hex}33`, backgroundColor: `${cat.hex}0d` }}>
+            <p className="flex items-center gap-2 mb-2 text-[11px] font-semibold uppercase tracking-widest" style={{ color: cat.hex }}>
+              <Icon name="help" size={14} /> Pergunta aberta
+            </p>
+            <p className="text-base sm:text-[17px] font-medium leading-relaxed text-slate-100 whitespace-pre-line break-words">{post.text}</p>
+          </div>
+        );
+      }
+      if (layout === "statement") {
+        return (
+          <div className="relative overflow-hidden px-4 sm:px-5 pb-5">
+            <Icon name={cat.icon} size={120} className="absolute -right-4 -top-2 opacity-[0.07] pointer-events-none" style={{ color: cat.hex }} />
+            <p className="relative pl-4 border-l-2 text-xl sm:text-2xl font-semibold leading-snug text-slate-100 break-words"
+               style={{ borderColor: cat.hex }}>
+              {post.text}
+            </p>
+          </div>
+        );
+      }
+      return <p className="px-4 sm:px-5 pb-5 text-[15px] leading-relaxed text-slate-300 whitespace-pre-line break-words">{post.text}</p>;
+    }
+
+    function PostCard({ post, currentUser, onReact, onDelete, onAddComment, onOpenComments }) {
+      const [showComments, setShowComments] = useState(false);
+      const isOwner = post.author.id === currentUser.id;
+      const cat = CATEGORIES[post.category] || CATEGORIES.geral;
+      const layout = getLayout(post);
+      const isQuestion = layout === "question";
+
+      const toggleComments = () => {
+        const next = !showComments;
+        setShowComments(next);
+        if (next) onOpenComments(post.id);
+      };
+      const handleDelete = () => onDelete(post.id);
+
+      return (
+        <article className="post-card card overflow-hidden animate-fade-in" style={{ "--accent": cat.hex }}>
+          {layout === "media"
+            ? <PostMediaHero post={post} isOwner={isOwner} onDelete={handleDelete} />
+            : <PostHeader post={post} isOwner={isOwner} onDelete={handleDelete} />}
+
+          <PostBody post={post} layout={layout} cat={cat} />
+
+          {/* Interações: uma reação (com seletor ao passar o mouse), comentários e resumo */}
+          <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 border-t border-sky-300/10">
+            <ReactionButton myReaction={post.myReaction} onReact={(type) => onReact(post.id, type)} />
+
+            <button type="button" onClick={toggleComments} aria-expanded={showComments}
+              className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-full border text-sm font-medium transition ${showComments ? "border-neon-cyan/40 bg-neon-cyan/10 text-neon-cyan" : "border-ink-500/70 text-slate-400 hover:text-slate-100 hover:border-neon-blue/60"}`}>
+              <Icon name="comment" size={17} />
+              <span className="tabular-nums">{post.commentsCount}</span>
+              <span className="sr-only">{post.commentsCount === 1 ? "comentário" : "comentários"}</span>
+              <span className="hidden sm:inline">{isQuestion ? "Responder" : "Comentar"}</span>
+            </button>
+
+            <ReactionSummary reactions={post.reactions} />
+          </div>
+
+          {showComments && (
+            <Comments
+              comments={post.comments} loading={post.commentsLoading} currentUser={currentUser}
+              onAdd={(text) => onAddComment(post.id, text)}
+            />
+          )}
+        </article>
+      );
+    }
+
+    // --- Feed ------------------------------------------------------------
+    function CategoryFilter({ value, onChange }) {
+      const base = "shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-semibold transition";
+      const idle = "border-ink-500/70 text-slate-500 hover:text-slate-200";
+      return (
+        <div className="flex gap-2 overflow-x-auto no-scrollbar py-3" role="group" aria-label="Filtrar por categoria">
+          <button type="button" onClick={() => onChange("all")} aria-pressed={value === "all"}
+            className={`${base} ${value === "all" ? "border-neon-blue/50 bg-neon-blue/15 text-blue-200" : idle}`}>
+            <Icon name="hash" size={13} /> Todas
+          </button>
+          {CATEGORY_LIST.map(([key, c]) => (
+            <button key={key} type="button" onClick={() => onChange(value === key ? "all" : key)} aria-pressed={value === key}
+              className={`${base} ${value === key ? c.badge : idle}`}>
+              <Icon name={c.icon} size={13} /> {c.label}
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    function FeedTabs({ value, onChange }) {
+      const tabs = [
+        { key: "for-you", label: "Para você" },
+        { key: "following", label: "Seguindo" },
+        { key: "explore", label: "Explorar" },
+      ];
+      return (
+        <div className="flex items-end gap-5" role="tablist" aria-label="Seções do feed">
+          {tabs.map((tab) => (
+            <button key={tab.key} type="button" role="tab" aria-selected={value === tab.key}
+              onClick={() => onChange(tab.key)}
+              className={`h-11 border-b-2 px-1 text-sm font-semibold transition ${value === tab.key ? "border-neon-cyan text-neon-cyan" : "border-transparent text-slate-500 hover:text-slate-200"}`}>
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    function PostSkeleton() {
+      return (
+        <div className="card p-5 animate-pulse">
+          <div className="flex gap-3">
+            <div className="w-11 h-11 rounded-full bg-ink-600" />
+            <div className="flex-1 space-y-2 pt-1">
+              <div className="h-3 w-1/3 bg-ink-600 rounded" />
+              <div className="h-3 w-1/4 bg-ink-500/50 rounded" />
+            </div>
+          </div>
+          <div className="mt-4 space-y-2">
+            <div className="h-3 bg-ink-500/50 rounded" />
+            <div className="h-3 w-4/5 bg-ink-500/50 rounded" />
+          </div>
+        </div>
+      );
+    }
+
+    function Feed({ posts, loading, error, hasFilter, currentUser, section, onSection, categoryFilter, onCategory, search, onSearch, actions }) {
+      return (
+        <main className="min-w-0 pb-28 md:pb-10">
+          {/* Cabeçalho fixo do mural: seções, pesquisa (< xl) e filtros */}
+          <div className="sticky top-0 z-20 bg-[#0b1329] border-b border-sky-300/10 px-3 md:px-0 pt-3">
+            <div className="flex items-center gap-3">
+              <span className="md:hidden w-9 h-9 rounded-xl bg-gradient-to-br from-neon-blue to-neon-cyan text-ink-950 flex items-center justify-center shrink-0">
+                <Icon name="network" size={20} />
+              </span>
+              <div className="hidden md:block flex-1"><FeedTabs value={section} onChange={onSection} /></div>
+              <div className="md:hidden flex-1"><FeedTabs value={section} onChange={onSection} /></div>
+              <SearchBox value={search} onChange={onSearch} className="flex-1 md:flex-none md:ml-auto md:w-72 xl:hidden" />
+              <Avatar user={currentUser} size={36} className="md:hidden ring-2 ring-neon-blue/50" />
+            </div>
+            <CategoryFilter value={categoryFilter} onChange={onCategory} />
+          </div>
+
+          <div className="space-y-4 px-3 md:px-0 pt-4">
+            {error && (
+              <div role="alert" className="flex items-start gap-3 rounded-xl border border-rose-400/30 bg-rose-950 text-rose-300 px-4 py-3 text-sm">
+                <Icon name="alert" size={18} className="mt-0.5 shrink-0" />
+                <p className="flex-1">{error}</p>
+                <button type="button" onClick={actions.dismissError} aria-label="Fechar aviso" className="shrink-0 hover:text-rose-100">
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+            )}
+
+            {loading && <><PostSkeleton /><PostSkeleton /></>}
+
+            {!loading && posts.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-ink-500 p-10 text-center">
+                <p className="font-medium text-slate-300">{hasFilter ? "Nenhuma publicação encontrada" : "Ainda não há publicações"}</p>
+                <p className="text-sm mt-1 text-slate-500">{hasFilter ? "Tente outro termo ou categoria." : "Toque em Postar para compartilhar a primeira!"}</p>
+              </div>
+            )}
+
+            {!loading && posts.map((post) => (
+              <PostCard key={post.id} post={post} currentUser={currentUser}
+                onReact={actions.toggleReaction} onDelete={actions.deletePost}
+                onAddComment={actions.addComment} onOpenComments={actions.openComments} />
+            ))}
+          </div>
+        </main>
+      );
+    }
+
+    /* ====================================================================
+       SEÇÃO 6 — FUNCIONALIDADES (estado e ações)
+       - USE_MOCK = true : tudo local, nada é salvo (some ao recarregar).
+       - USE_MOCK = false: cada ação chama a API (Seção 3) e atualiza a tela.
+       ==================================================================== */
+    function App() {
+      const [posts, setPosts] = useState(API_CONFIG.USE_MOCK ? MOCK_POSTS : []);
+      const [loading, setLoading] = useState(!API_CONFIG.USE_MOCK);
+      const [error, setError] = useState("");
+      const [search, setSearch] = useState("");
+      const [feedSection, setFeedSection] = useState("for-you");
+      const [categoryFilter, setCategoryFilter] = useState("all");
+      const [composeOpen, setComposeOpen] = useState(false);
+      const [followingIds, setFollowingIds] = useState(() => new Set(["u2", "u3", "u5", "u7", "u10"]));
+      const currentUser = CURRENT_USER; // TODO (backend): vir do usuário autenticado
+
+      const updatePost = (id, fn) => setPosts((list) => list.map((p) => (p.id === id ? fn(p) : p)));
+
+      // Carregamento inicial (somente com API real)
+      const loadPosts = async () => {
+        setLoading(true);
+        setError("");
+        try {
+          const data = await fetchPosts();
+          setPosts((data || []).map((p) => ({
+            comments: [], commentsCount: 0, category: "geral", myReaction: null,
+            ...p, reactions: { ...EMPTY_REACTIONS, ...p.reactions },
+          })));
+        } catch (e) {
+          setError(e.message);
+        } finally {
+          setLoading(false);
+        }
+      };
+      useEffect(() => { if (!API_CONFIG.USE_MOCK) loadPosts(); }, []);
+
+      const actions = {
+        dismissError: () => setError(""),
+
+        // Criar publicação (chamada pelo modal)
+        createPost: async ({ text, category, imageFile, previewUrl }) => {
+          try {
+            let newPost;
+            if (API_CONFIG.USE_MOCK) {
+              newPost = {
+                id: `local-${Date.now()}`, author: currentUser, text, category, imageUrl: previewUrl,
+                createdAt: new Date().toISOString(), reactions: { ...EMPTY_REACTIONS }, myReaction: null,
+                commentsCount: 0, comments: [],
+              };
+            } else {
+              const saved = await createPost({ text, category, imageFile });
+              newPost = {
+                comments: [], commentsCount: 0, myReaction: null, category, ...saved,
+                reactions: { ...EMPTY_REACTIONS, ...(saved && saved.reactions) },
+              };
+            }
+            setPosts((list) => [newPost, ...list]);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            return true;
+          } catch (e) {
+            setError(e.message);
+            return false;
+          }
+        },
+
+        // Reagir (atualização otimista; reverte se a API falhar).
+        // Clicar na reação atual a remove; escolher outra troca a reação.
+        toggleReaction: async (postId, type) => {
+          const post = posts.find((p) => p.id === postId);
+          if (!post) return;
+          const previous = post.myReaction;
+          const next = previous === type ? null : type;
+          const apply = (from, to) => updatePost(postId, (p) => {
+            const reactions = { ...p.reactions };
+            if (from) reactions[from] = Math.max(0, reactions[from] - 1);
+            if (to) reactions[to] = reactions[to] + 1;
+            return { ...p, reactions, myReaction: to };
+          });
+          apply(previous, next);
+          if (API_CONFIG.USE_MOCK) return;
+          try {
+            await (next ? reactToPost(postId, next) : removeReaction(postId));
+          } catch (e) {
+            apply(next, previous);
+            setError(e.message);
+          }
+        },
+
+        // Excluir a própria publicação
+        deletePost: async (postId) => {
+          if (!window.confirm("Excluir esta publicação?")) return;
+          const previous = posts;
+          setPosts((list) => list.filter((p) => p.id !== postId));
+          if (API_CONFIG.USE_MOCK) return;
+          try {
+            await deletePost(postId);
+          } catch (e) {
+            setPosts(previous);
+            setError(e.message);
+          }
+        },
+
+        // Abrir comentários (com API real, busca a lista sob demanda)
+        openComments: async (postId) => {
+          if (API_CONFIG.USE_MOCK) return;
+          updatePost(postId, (p) => ({ ...p, commentsLoading: true }));
+          try {
+            const list = await fetchComments(postId);
+            updatePost(postId, (p) => ({ ...p, comments: list || [], commentsCount: (list || []).length, commentsLoading: false }));
+          } catch (e) {
+            updatePost(postId, (p) => ({ ...p, commentsLoading: false }));
+            setError(e.message);
+          }
+        },
+
+        // Adicionar comentário
+        addComment: async (postId, text) => {
+          try {
+            const comment = API_CONFIG.USE_MOCK
+              ? { id: `local-${Date.now()}`, author: currentUser, text, createdAt: new Date().toISOString() }
+              : await addComment(postId, text);
+            updatePost(postId, (p) => ({
+              ...p, comments: [...p.comments, comment], commentsCount: p.commentsCount + 1,
+            }));
+          } catch (e) {
+            setError(e.message);
+          }
+        },
+      };
+
+      // Filtros: pesquisa (texto, autor ou categoria) + categoria selecionada
+      const visiblePosts = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        let result = posts.filter((p) => {
+          if (feedSection === "following" && !followingIds.has(p.author.id)) return false;
+          if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
+          if (!q) return true;
+          const catLabel = (CATEGORIES[p.category] || CATEGORIES.geral).label.toLowerCase();
+          return p.text.toLowerCase().includes(q) || p.author.name.toLowerCase().includes(q) || catLabel.includes(q);
+        });
+        if (feedSection === "explore") {
+          result = [...result].sort((a, b) => totalReactions(b.reactions) - totalReactions(a.reactions));
+        }
+        return result;
+      }, [posts, search, categoryFilter, feedSection, followingIds]);
+
+      // Resumo do usuário (calculado a partir das publicações atuais)
+      const stats = useMemo(() => {
+        const mine = posts.filter((p) => p.author.id === currentUser.id);
+        return {
+          posts: mine.length,
+          reactions: mine.reduce((sum, p) => sum + totalReactions(p.reactions), 0),
+          comments: mine.reduce((sum, p) => sum + p.commentsCount, 0),
+        };
+      }, [posts]);
+
+      const openCompose = () => setComposeOpen(true);
+      const closeCompose = () => setComposeOpen(false);
+      const toggleFollow = (userId) => setFollowingIds((current) => {
+        const next = new Set(current);
+        if (next.has(userId)) next.delete(userId);
+        else next.add(userId);
+        return next;
+      });
+
+      return (
+        <>
+          <Background />
+          <div className="relative z-10 mx-auto max-w-[1280px] md:px-4 md:grid md:gap-4 xl:gap-8 md:grid-cols-[72px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_320px]">
+            <Sidebar currentUser={currentUser} onCompose={openCompose} />
+            <Feed posts={visiblePosts} loading={loading} error={error}
+                  hasFilter={Boolean(search.trim()) || categoryFilter !== "all"}
+                  currentUser={currentUser} section={feedSection} onSection={setFeedSection}
+                  categoryFilter={categoryFilter} onCategory={setCategoryFilter}
+                  search={search} onSearch={setSearch} actions={actions} />
+            <RightSidebar posts={posts} stats={stats} categoryFilter={categoryFilter} onCategory={setCategoryFilter}
+                          search={search} onSearch={setSearch} followingIds={followingIds}
+                          onToggleFollow={toggleFollow} />
+          </div>
+
+          <MobileNav onCompose={openCompose} />
+          {composeOpen && <ComposeModal currentUser={currentUser} onCreate={actions.createPost} onClose={closeCompose} />}
+        </>
+      );
+    }
+
+    /* ====================================================================
+       SEÇÃO 7 — RENDERIZAÇÃO
+       ==================================================================== */
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
